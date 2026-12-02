@@ -1,0 +1,41 @@
+# Builds sing-box for OpenWrt routers (25.12) when a tag such as
+# v1.14.7-mlkem is pushed, and publishes it as a release. The OpenWrt
+# packages stay on 1.13.21; sing-box keeps the X25519MLKEM768 key share in
+# its REALITY client by itself since 1.14.5, so from 1.14 on this branch
+# builds upstream's code unchanged.
+name: Release patched sing-box
+
+on:
+  push:
+    tags: ['v*-mlkem']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      # The default tags of the OpenWrt sing-box package, so Podkop finds the same features.
+      BUILD_TAGS: with_clash_api,with_gvisor,with_quic,with_tailscale,with_utls,with_wireguard,badlinkname,tfogo_checklinkname0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          # 1.14 asks for Go 1.26 (go.mod).
+          go-version: '1.26'
+      - name: Build
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          version="${version%-mlkem}"
+          for arch in arm64 amd64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -tags "$BUILD_TAGS" \
+              -ldflags "-checklinkname=0 -s -w -buildid= -X github.com/sagernet/sing-box/constant.Version=$version" \
+              -o "dist/sing-box-linux-$arch" ./cmd/sing-box
+          done
+          cd dist && sha256sum sing-box-linux-* > sha256sums.txt && cat sha256sums.txt
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes "sing-box ${GITHUB_REF_NAME%-mlkem} for OpenWrt 25.12 routers, built from upstream's code unchanged with the OpenWrt package's tags. It keeps the X25519MLKEM768 key share in its REALITY client (fixed upstream in 1.14.5), so it connects to REALITY servers on Xray v26.9.8 and later (SagerNet/sing-box#4520). sing-box 1.14 dropped the legacy DNS server format: check the config with sing-box check before replacing /usr/bin/sing-box. Router (aarch64): sing-box-linux-arm64."
